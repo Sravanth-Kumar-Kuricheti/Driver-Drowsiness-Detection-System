@@ -38,9 +38,47 @@ python -m venv venv
 venv\Scripts\activate  # On Windows
 # source venv/bin/activate  # On Linux/Mac
 
-# Install dependencies
+# Install desktop & training dependencies (for main.py, train.py, export_onnx.py)
+pip install -r requirements-desktop.txt
+
+# Or install lightweight web app dependencies (for app.py)
 pip install -r requirements.txt
 ```
+
+## 🌐 Deploy to Streamlit Community Cloud
+
+This repository includes a headless detection engine (`detector.py`) and a browser-based **Streamlit + WebRTC** web app (`app.py`) ready for free hosting on Streamlit Community Cloud.
+
+### Key Deployment Features
+- Uses **ONNX Runtime** (`models/drowsiness_detector.onnx`) when present, with automatic fallback to **Heuristic Mode** (no TensorFlow required on the server).
+- Automatically downloads `models/face_landmarker.task` if missing.
+- Streams the **user's browser webcam** via WebRTC (`streamlit-webrtc`) and plays **browser-side Web Audio API alerts**.
+- Includes an **Upload Video** tab for testing without a webcam.
+
+### Run the Web App Locally
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+### Deploy Steps
+1. *(Optional)* Export your trained `.h5` model to ONNX for deep-learning inference in the cloud:
+   ```bash
+   python export_onnx.py
+   ```
+2. Push your changes to GitHub:
+   ```bash
+   git add app.py detector.py packages.txt requirements.txt requirements-desktop.txt .streamlit/config.toml README.md
+   git commit -m "Add Streamlit WebRTC web app for cloud deployment"
+   git push origin main
+   ```
+3. Go to [share.streamlit.io](https://share.streamlit.io/) and sign in with GitHub.
+4. Click **Create app** → choose your repo (`Sravanth-Kumar-Kuricheti/Driver-Drowsiness-Detection-System`), branch `main`, and main file path `app.py`.
+5. Under **Advanced settings**, choose **Python 3.11** (or **3.12**) and click **Deploy**.
+6. *(Optional)* If WebRTC streams fail behind strict corporate/mobile firewalls, add a TURN server in **App Settings → Secrets**:
+   ```toml
+   ICE_SERVERS = '[{"urls": ["stun:stun.l.google.com:19302"]}, {"urls": ["turn:YOUR_TURN_HOST:3478"], "username": "USER", "credential": "PASSWORD"}]'
+   ```
 
 ### 2. Train the Model
 
@@ -235,16 +273,22 @@ Then run: `python train.py`
 
 ```
 DriverDrawsiness/
-├── main.py                  # Real-time detection entry point
-├── model.py                 # CNN-LSTM architecture
-├── features.py              # EAR/MAR/head pose extraction
-├── alerts.py                # Alert system and logging
+├── app.py                   # Streamlit + WebRTC web app (cloud entry point)
+├── detector.py              # Headless detection engine (ONNX / Heuristic)
+├── main.py                  # Real-time desktop detection entry point
+├── model.py                 # CNN-LSTM architecture & ONNX predictor
+├── features.py              # EAR/MAR/head pose/PERCLOS extraction
+├── alerts.py                # Desktop alert system and CSV logging
 ├── train.py                 # Model training pipeline
+├── export_onnx.py           # Keras .h5 -> ONNX export script
 ├── utils.py                 # Helper functions
 ├── data_collection.py       # Data recording script
 ├── test_features.py         # Feature extraction tests
 ├── test_model.py            # Model architecture tests
-├── requirements.txt         # Python dependencies
+├── requirements.txt         # Lightweight cloud dependencies (Streamlit)
+├── requirements-desktop.txt # Full desktop & training dependencies
+├── packages.txt             # Linux system libraries for Streamlit Cloud
+├── .streamlit/config.toml   # Streamlit theme & server settings
 ├── README.md                # This file
 ├── models/                  # Saved models
 │   ├── drowsiness_detector.h5
