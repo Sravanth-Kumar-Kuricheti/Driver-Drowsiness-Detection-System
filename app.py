@@ -10,6 +10,7 @@ import time
 
 import av
 import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
@@ -58,6 +59,17 @@ def get_rtc_configuration():
         {"urls": ["stun:stun1.l.google.com:19302"]},
     ]
     return {"iceServers": ice_servers}
+
+
+def has_turn_server(rtc_config):
+    """Return True if the ICE server config includes at least one TURN/TURNS URL."""
+    for server in rtc_config.get("iceServers", []):
+        urls = server.get("urls", [])
+        if isinstance(urls, str):
+            urls = [urls]
+        if any(str(u).lower().startswith(("turn:", "turns:")) for u in urls):
+            return True
+    return False
 
 
 @st.cache_resource(show_spinner="Preparing MediaPipe FaceLandmarker model...")
@@ -172,6 +184,8 @@ def main():
         st.stop()
 
     _, mode_label = detect_inference_mode()
+    rtc_config = get_rtc_configuration()
+    turn_enabled = has_turn_server(rtc_config)
 
     # Header
     st.title("Driver Drowsiness Detection System")
@@ -183,6 +197,10 @@ def main():
     with st.sidebar:
         st.header("Controls")
         st.info(f"**Inference Mode**\n\n{mode_label}")
+        if turn_enabled:
+            st.success("WebRTC ICE: STUN + TURN configured")
+        else:
+            st.warning("WebRTC ICE: STUN only (may hang on strict NATs)")
 
         enable_audio = st.toggle("Browser Audio Alerts", value=True)
         enable_low_light = st.toggle("Low-Light Enhancement (CLAHE)", value=True)
@@ -198,14 +216,76 @@ def main():
             - **WARNING**: Elevated blink/yawn/PERCLOS
             - **DROWSY**: Prolonged eye closure, yawning, or head nod
 
-            > **Tip:** Click **START** on the webcam stream to grant browser camera permission (also unlocks browser audio alerts).
+            > **Tip:** If WebRTC hangs on your network, use **Camera Snapshot** or **Upload Video** (both work without TURN).
             """
         )
 
-    tab_live, tab_upload = st.tabs(["Live Webcam (WebRTC)", "Upload Video"])
+    tab_snapshot, tab_live, tab_upload = st.tabs(
+        ["Camera Snapshot (Instant)", "Live Webcam (WebRTC)", "Upload Video"]
+    )
 
     # ------------------------------------------------------------------
-    # TAB 1: Live Webcam via WebRTC
+    # TAB 1: Native Camera Snapshot (works on 100% of networks, no TURN)
+    # ------------------------------------------------------------------
+    with tab_snapshot:
+        st.subheader("Instant Camera Check (No WebRTC / TURN Needed)")
+        st.caption(
+            "Uses Streamlit's built-in camera widget—works reliably on all networks and mobile devices."
+        )
+        snap_col, res_col = st.columns([3, 2], gap="large")
+        with snap_col:
+            photo = st.camera_input("Capture a face photo to analyze drowsiness")
+
+        with res_col:
+            if photo is None:
+                st.markdown(state_badge_html("WAITING"), unsafe_allow_html=True)
+                st.write("Click **Take Photo** to run MediaPipe FaceLandmarker detection.")
+            else:
+                file_bytes = np.frombuffer(photo.getvalue(), dtype=np.uint8)
+                img_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+                if img_bgr is None:
+                    st.error("Could not decode the captured image.")
+                else:
+                    snap_detector = HeadlessDrowsinessDetector(
+                        onnx_model_path=DEFAULT_ONNX_MODEL_PATH,
+                        task_model_path=task_model_path,
+                        enable_calibration=False,
+                        enable_low_light=enable_low_light,
+                        show_landmarks=show_landmarks,
+                        mirror=False,
+                    )
+                    try:
+                        annotated, data = snap_detector.process_frame(img_bgr, timestamp_s=0.0)
+                    finally:
+                        snap_detector.close()
+
+                    st.markdown(state_badge_html(data["state_name"]), unsafe_allow_html=True)
+                    if not data["face_detected"]:
+                        st.warning("No face detected. Ensure good lighting and face the camera.")
+                    else:
+                        c1, c2, c3 = st.columns(3)
+                        c1.metric("EAR (Eyes)", f"{data['ear']:.3f}")
+                        c2.metric("MAR (Mouth)", f"{data['mar']:.3f}")
+                        c3.metric("Drowsy Score", f"{data['drowsiness_score']:.2f}")
+                        st.caption(
+                            f"Head Pose — Yaw: **{data['yaw']:.1f}°** | "
+                            f"Pitch: **{data['pitch']:.1f}°** | "
+                            f"Roll: **{data['roll']:.1f}°**"
+                        )
+                        if enable_audio and data["state_name"] in ("WARNING", "DROWSY"):
+                            play_browser_alert(
+                                severity="drowsy" if data["state_name"] == "DROWSY" else "warning"
+                            )
+
+                    st.image(
+                        cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
+                        channels="RGB",
+                        use_container_width=True,
+                        caption="Analyzed Frame",
+                    )
+
+    # ------------------------------------------------------------------
+    # TAB 2: Live Webcam via WebRTC
     # ------------------------------------------------------------------
     with tab_live:
         col_video, col_metrics = st.columns([3, 2], gap="large")
@@ -214,7 +294,7 @@ def main():
             webrtc_ctx = webrtc_streamer(
                 key="drowsiness-webrtc",
                 mode=WebRtcMode.SENDRECV,
-                rtc_configuration=get_rtc_configuration(),
+                rtc_configuration=rtc_config,
                 video_processor_factory=DrowsinessVideoProcessor,
                 media_stream_constraints={
                     "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
