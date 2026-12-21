@@ -1,0 +1,14 @@
+# Full dependencies for local desktop webcam app (main.py), training (train.py),
+# and ONNX export (export_onnx.py).
+mediapipe
+opencv-python
+tensorflow
+tf2onnx
+numpy>=1.26.0
+pyttsx3
+pygame-ce
+scipy
+scikit-learn
+pandas
+matplotlib
+onnxruntime
